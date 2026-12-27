@@ -45,7 +45,126 @@ object NativeApi {
     fun hosted(url: String): Boolean = HOSTED.any { url.contains(it) }
 
     /** 本地直连 GET（供桥接调用，无 CORS 概念） */
-    fun httpGetPublic(url: String, timeoutSec: Long = 60): String = get(url, timeoutSec)
+    fun httpGetPublic(url: String, timeoutSec: Long = 60): String {
+        if (url.contains("api.bugpk.com")) return bugpkProxy(url)
+        if (url.contains("360_img.php")) return smart360(url)
+        return get(url, timeoutSec)
+    }
+
+    // ---------- 本地解析：接管 api.bugpk.com（不再依赖第三方接口） ----------
+    private fun queryParam(url: String, name: String): String {
+        return try {
+            val u = java.net.URI(url)
+            val raw = u.rawQuery ?: return ""
+            for (kv in raw.split("&")) {
+                val i = kv.indexOf('=')
+                if (i > 0 && kv.substring(0, i) == name)
+                    return java.net.URLDecoder.decode(kv.substring(i + 1), "UTF-8")
+            }
+            ""
+        } catch (e: Exception) { "" }
+    }
+
+    private fun bugpkProxy(url: String): String {
+        val target = queryParam(url, "url")
+        val kind = when {
+            url.contains("/douyin") -> "douyin"
+            url.contains("xhsjx") -> "xhs"
+            url.contains("short_videos") -> "auto"
+            else -> "auto"
+        }
+        val p = try { LocalParser.parse(kind, target) } catch (e: Exception) { null }
+            ?: return "{\"code\":500,\"msg\":\"解析失败，请检查链接\",\"data\":[]}"
+        val data = JsonObject()
+        data.addProperty("title", p.title)
+        data.addProperty("desc", p.title)
+        data.addProperty("author", p.author)
+        data.addProperty("cover", p.cover)
+        val arr = com.google.gson.JsonArray()
+        p.images.forEach { arr.add(it) }
+        data.add("images", arr)
+        if (p.video.isNotEmpty()) {
+            data.addProperty("url", p.video)
+            data.addProperty("video", p.video)
+        }
+        val out = JsonObject()
+        out.addProperty("code", 200)
+        out.addProperty("msg", "success")
+        out.add("data", data)
+        return out.toString()
+    }
+
+    private fun ok360(body: String): String? {
+        return try {
+            val j = JsonParser.parseString(body).asJsonObject
+            if (j.get("code")?.asInt == 200) {
+                val u = j.get("url")?.asString ?: ""
+                if (u.startsWith("http")) u else null
+            } else null
+        } catch (e: Exception) { null }
+    }
+
+    private fun failJson(first: String?): String =
+        first ?: "{\"code\":201,\"msg\":\"上传图片失败\",\"url\":\"\"}"
+
+    private fun nameOf(src: String): String {
+        val p = src.substringBefore('?').substringAfterLast('/')
+        return if (p.isBlank() || !p.contains('.')) "img.jpg" else p
+    }
+
+    private fun downloadSrc(url: String): Pair<ByteArray, String>? {
+        return try {
+            val b = Request.Builder().url(url).header("User-Agent", UA)
+                .header("Accept", "image/*,*/*;q=0.8")
+            if (url.contains("douyin")) b.header("Referer", "https://www.douyin.com/")
+            client.newCall(b.build()).execute().use { r ->
+                if (!r.isSuccessful) return null
+                val bytes = r.body?.bytes() ?: return null
+                if (bytes.isEmpty()) return null
+                return Pair(bytes, r.header("Content-Type") ?: "")
+            }
+        } catch (e: Exception) { null }
+    }
+
+    private fun webpToPng(bytes: ByteArray): ByteArray? {
+        return try {
+            val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val bo = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bo)
+            bmp.recycle()
+            bo.toByteArray()
+        } catch (e: Exception) { null }
+    }
+
+    /** 360 转存：先直连；失败则本地下载 → pone 上传 → 再让 360 抓 pone */
+    private fun smart360(apiUrl: String): String {
+        val src = queryParam(apiUrl, "url")
+        var first: String? = null
+        try { first = get(apiUrl, 60) } catch (e: Exception) { /* continue */ }
+        if (first != null && ok360(first) != null) return first
+        try {
+            if (src.isNotEmpty()) {
+                val got = downloadSrc(src)
+                if (got != null) {
+                    var upload = got.first
+                    var name = nameOf(src)
+                    var mime = got.second.ifEmpty { "application/octet-stream" }
+                    if (got.second.contains("webp") || name.endsWith(".webp", true)) {
+                        val png = webpToPng(upload)
+                        if (png != null) {
+                            upload = png
+                            name = (if (name.contains('.')) name.substringBeforeLast('.') else name) + ".png"
+                            mime = "image/png"
+                        }
+                    }
+                    val pu = uploadPone(upload, name, mime)
+                    val second = try { get(API_360 + "?url=" + URLEncoder.encode(pu, "UTF-8"), 90) } catch (e: Exception) { null }
+                    if (second != null && ok360(second) != null) return second
+                }
+            }
+        } catch (e: Exception) { /* ignore */ }
+        return failJson(first)
+    }
 
     private fun get(url: String, timeoutSec: Long = 30): String {
         val req = Request.Builder().url(url).header("User-Agent", UA)

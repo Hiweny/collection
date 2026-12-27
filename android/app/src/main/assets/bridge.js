@@ -89,6 +89,10 @@
         var json = await call('poneUpload', [JSON.stringify(parts)]);
         return new Response(json, { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
+      if (/v\.douyin\.com|b23\.tv|v\.kuaishou\.com|xhslink\.com|t\.toutiao\.com/.test(url)) {
+        var fin = await call('expandShort', [url]).catch(function () { return ''; });
+        if (fin) return { url: fin, ok: true, status: 200 };
+      }
       if (url.indexOf('api.bugpk.com') >= 0 || url.indexOf('/api/360_img.php') >= 0) {
         var body = await call('httpGet', [realUrl(url)]);
         return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -178,9 +182,129 @@
 
   // 横向滚动由原生 LockedWebView 锁定（不在此注入 overflow-x，以免破坏顶栏 position:sticky）
 
+  // ---------- 解析结果卡片：每张图加一个“下载到手机”按钮 ----------
+  function origUrl(u) {
+    if (!u) return '';
+    if (u.indexOf('corsproxy.io') >= 0 || u.indexOf('corsfix.com') >= 0 || u.indexOf('cors.lol') >= 0 || u.indexOf('cors.isteed.cc') >= 0 || u.indexOf('cors.eu.org') >= 0) {
+      var q = u.indexOf('url=');
+      if (q >= 0) { try { return decodeURIComponent(u.substring(q + 4)); } catch (e) {} }
+    }
+    return u;
+  }
+  function enhanceModal() {
+    var thumbs = document.querySelectorAll('.modal-grid .modal-thumb');
+    for (var i = 0; i < thumbs.length; i++) {
+      var el = thumbs[i];
+      if (!el.querySelector || el.querySelector('.snow-dl')) continue;
+      var img = el.querySelector('img');
+      if (!img) continue;
+      var u = origUrl(img.getAttribute('src') || '');
+      if (!/^https?:/.test(u)) continue;
+      var btn = document.createElement('button');
+      btn.className = 'snow-dl';
+      btn.type = 'button';
+      btn.textContent = '↓';
+      btn.title = '下载到手机';
+      btn.style.cssText = 'position:absolute;top:6px;left:6px;width:28px;height:28px;border-radius:50%;border:none;background:rgba(0,0,0,.6);color:#fff;font-size:15px;line-height:1;z-index:6;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;';
+      (function (link, b) {
+        b.onclick = function (ev) {
+          ev.stopPropagation(); ev.preventDefault();
+          b.textContent = '…';
+          call('downloadImage', [link]).then(function () { b.textContent = '✓'; setTimeout(function(){ b.textContent='↓'; }, 1500); })
+            .catch(function () { b.textContent = '✕'; setTimeout(function(){ b.textContent='↓'; }, 1500); });
+        };
+      })(u, btn);
+      el.appendChild(btn);
+    }
+  }
+  setInterval(enhanceModal, 800);
+
+  // ---------- 收藏直链 -> 本地缓存同步（原生后台下载原图） ----------
+  var sentCache = {};
+  function collectUrls() {
+    var out = [];
+    try {
+      var raw = localStorage.getItem('snowline_media_collection_v2') || localStorage.getItem('snowline_media_collection_v1');
+      if (!raw) return out;
+      var data = JSON.parse(raw);
+      (data.items || []).forEach(function (it) {
+        (it.mediaUrls || []).forEach(function (u) { out.push(u); });
+        if (it.coverUrl) out.push(it.coverUrl);
+      });
+    } catch (e) {}
+    return out;
+  }
+  setInterval(function () {
+    try {
+      var urls = collectUrls(), fresh = [];
+      for (var i = 0; i < urls.length; i++) {
+        var u = urls[i];
+        if (!u || !/^https?:/.test(u) || sentCache[u]) continue;
+        sentCache[u] = 1; fresh.push(u);
+      }
+      if (fresh.length) call('syncCache', [JSON.stringify(fresh)]).catch(function () {});
+    } catch (e) {}
+  }, 5000);
+
+  // ---------- 4. 图片本体导入 / 导出（zip：manifest.json + images/） ----------
+  function errMsg(e) { return (typeof e === 'string' && e) || (e && e.message) || '操作失败'; }
+
+  async function doExportBundle() {
+    try {
+      var raw = localStorage.getItem('snowline_media_collection_v2') || localStorage.getItem('snowline_media_collection_v1') || '{}';
+      var data = JSON.parse(raw), items = data.items || [];
+      if (!items.length) { alert('没有可导出的收藏'); return; }
+      overlay(true, '正在打包图片本体…');
+      await call('exportBundle', [JSON.stringify({ items: items })], function (m) { overlay(true, m); });
+      overlay(false);
+    } catch (e) { overlay(false); alert('导出失败：' + errMsg(e)); }
+  }
+
+  async function doImportBundle() {
+    try {
+      overlay(true, '请选择图片包…');
+      var man = await call('importBundle', [], function (m) { overlay(true, m); });
+      overlay(false);
+      var obj = JSON.parse(man), incoming = obj.items || [];
+      if (!incoming.length) { alert('包内没有收藏数据'); return; }
+      var raw = localStorage.getItem('snowline_media_collection_v2') || '{}';
+      var cur = {}; try { cur = JSON.parse(raw) || {}; } catch (e) {}
+      var list = cur.items || [], have = {};
+      list.forEach(function (it) { if (it && it.id) have[it.id] = 1; });
+      var add = incoming.filter(function (it) { return it && !have[it.id]; });
+      cur.items = add.concat(list);
+      if (!cur._albumIdx) cur._albumIdx = {};
+      cur.updatedAt = new Date().toISOString();
+      localStorage.setItem('snowline_media_collection_v2', JSON.stringify(cur));
+      location.reload();
+    } catch (e) { overlay(false); alert('导入失败：' + errMsg(e)); }
+  }
+
+  function mountBundleButtons() {
+    var box = document.querySelector('.toolbar-btns');
+    if (!box) return false;
+    if (box.querySelector('.snow-bundle-btn')) return true;
+    try {
+      var b1 = document.createElement('button');
+      b1.className = 'pill snow-bundle-btn'; b1.type = 'button'; b1.textContent = '导出本体';
+      b1.title = '导出图片本体（zip：原图 + 直链）';
+      b1.onclick = function (ev) { ev.preventDefault(); doExportBundle(); };
+      var b2 = document.createElement('button');
+      b2.className = 'pill snow-bundle-btn'; b2.type = 'button'; b2.textContent = '导入本体';
+      b2.title = '导入图片本体（zip）';
+      b2.onclick = function (ev) { ev.preventDefault(); doImportBundle(); };
+      box.appendChild(b1); box.appendChild(b2);
+    } catch (e) {}
+    return true;
+  }
+  var bTries = 0;
+  var bTimer = setInterval(function () {
+    if (mountBundleButtons() || ++bTries > 240) clearInterval(bTimer);
+  }, 500);
+
   // ---------- 等待 React 渲染后挂载 ----------
   var tries = 0;
   var timer = setInterval(function () {
-    if (setupParser() || ++tries > 60) clearInterval(timer);
+    if (enhanceModal() || ++tries > 60) clearInterval(timer);
   }, 300);
 })();

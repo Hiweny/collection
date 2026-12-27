@@ -19,6 +19,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.hiweny.snowline.bridge.Bridge
 import com.hiweny.snowline.bridge.ExportSaver
+import com.hiweny.snowline.net.MediaCache
 
 class MainActivity : ComponentActivity(), ExportSaver {
 
@@ -50,6 +51,38 @@ class MainActivity : ComponentActivity(), ExportSaver {
             }.start()
         }
 
+    private var zipSrc: java.io.File? = null
+    private var zipCallback: ((Boolean) -> Unit)? = null
+    private val createZipDoc =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+            val cb = zipCallback
+            zipCallback = null
+            val src = zipSrc
+            zipSrc = null
+            if (uri == null || src == null) { cb?.invoke(false); return@registerForActivityResult }
+            Thread {
+                val ok = try {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        src.inputStream().use { it.copyTo(out) }
+                    }
+                    runOnUiThread { Toast.makeText(this, "已导出图片包 ✓", Toast.LENGTH_SHORT).show() }
+                    true
+                } catch (e: Exception) { false }
+                runOnUiThread { cb?.invoke(ok) }
+            }.start()
+        }
+
+    private var zipPickCallback: ((java.io.InputStream?) -> Unit)? = null
+    private val openZipDoc =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val cb = zipPickCallback
+            zipPickCallback = null
+            if (uri == null) { cb?.invoke(null); return@registerForActivityResult }
+            try {
+                cb?.invoke(contentResolver.openInputStream(uri))
+            } catch (e: Exception) { cb?.invoke(null) }
+        }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         // 全屏沉浸式：内容绘制到所有系统栏区域
@@ -59,6 +92,7 @@ class MainActivity : ComponentActivity(), ExportSaver {
         web = LockedWebView(this)
         setContentView(web)
         applyImmersive()
+        MediaCache.init(this)
 
         web.settings.apply {
             javaScriptEnabled = true
@@ -87,6 +121,22 @@ class MainActivity : ComponentActivity(), ExportSaver {
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     startActivity(intent); true
                 } catch (e: Exception) { true }
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): android.webkit.WebResourceResponse? {
+                val u = request.url.toString()
+                // 网页本地化：https://hiweny.github.io/collection/ 的首页直接由 APK 内置 assets 提供（同一 origin，localStorage 数据不丢）
+                if (u.startsWith("https://hiweny.github.io/collection")) {
+                    val path = request.url.path ?: ""
+                    if (path == "/collection" || path == "/collection/" || path == "/collection/index.html") {
+                        try {
+                            return android.webkit.WebResourceResponse("text/html", "utf-8", assets.open("web/index.html"))
+                        } catch (e: Exception) { /* fallthrough */ }
+                    }
+                }
+                // 收藏图片的本地缓存命中 → 直接读本地文件
+                try { MediaCache.serve(u)?.let { return it } } catch (e: Exception) { /* ignore */ }
+                return null
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -170,5 +220,23 @@ class MainActivity : ComponentActivity(), ExportSaver {
         pendingText = text
         saveCallback = callback
         runOnUiThread { createDoc.launch(filename) }
+    }
+
+    /** ExportSaver：另存为 zip（图片本体导出） */
+    override fun saveZip(filename: String, file: java.io.File, callback: (Boolean) -> Unit) {
+        zipSrc = file
+        zipCallback = callback
+        runOnUiThread {
+            try { createZipDoc.launch(filename) } catch (e: Exception) { callback(false) }
+        }
+    }
+
+    /** ExportSaver：让用户选一个 zip 文件（图片本体导入），回调给到输入流 */
+    override fun pickZip(callback: (java.io.InputStream?) -> Unit) {
+        zipPickCallback = callback
+        runOnUiThread {
+            try { openZipDoc.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+            catch (e: Exception) { zipPickCallback = null; callback(null) }
+        }
     }
 }
