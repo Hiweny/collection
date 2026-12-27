@@ -239,12 +239,22 @@ object MediaCache {
             c.contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
             return true
         } else {
-            @Suppress("DEPRECATION")
-            val dirP = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Snowline")
-            if (!dirP.exists()) dirP.mkdirs()
-            val f = File(dirP, name)
-            f.writeBytes(bytes)
-            return true
+            // Android 9 及以下：没有存储权限时写公共目录会失败，回退到应用专属图片目录
+            try {
+                @Suppress("DEPRECATION")
+                val dirP = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Snowline")
+                if (!dirP.exists()) dirP.mkdirs()
+                val f = File(dirP, name)
+                f.writeBytes(bytes)
+                if (f.exists() && f.length() > 0) return true
+            } catch (e: Exception) { /* fallthrough */ }
+            return try {
+                val dirA = File(c.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Snowline")
+                if (!dirA.exists()) dirA.mkdirs()
+                val f = File(dirA, name)
+                f.writeBytes(bytes)
+                true
+            } catch (e: Exception) { false }
         }
     }
 }
