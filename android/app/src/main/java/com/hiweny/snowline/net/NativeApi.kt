@@ -65,33 +65,48 @@ object NativeApi {
         } catch (e: Exception) { "" }
     }
 
-    private fun bugpkProxy(url: String): String {
-        val target = queryParam(url, "url")
-        val kind = when {
-            url.contains("/douyin") -> "douyin"
-            url.contains("xhsjx") -> "xhs"
-            url.contains("short_videos") -> "auto"
-            else -> "auto"
-        }
-        val p = try { LocalParser.parse(kind, target) } catch (e: Exception) { null }
-            ?: return "{\"code\":500,\"msg\":\"解析失败，请检查链接\",\"data\":[]}"
+    private fun toBugpkJson(
+        title: String, author: String, cover: String, images: List<String>, video: String
+    ): String {
         val data = JsonObject()
-        data.addProperty("title", p.title)
-        data.addProperty("desc", p.title)
-        data.addProperty("author", p.author)
-        data.addProperty("cover", p.cover)
+        data.addProperty("title", title)
+        data.addProperty("desc", title)
+        data.addProperty("author", author)
+        data.addProperty("cover", cover)
         val arr = com.google.gson.JsonArray()
-        p.images.forEach { arr.add(it) }
+        images.forEach { arr.add(it) }
         data.add("images", arr)
-        if (p.video.isNotEmpty()) {
-            data.addProperty("url", p.video)
-            data.addProperty("video", p.video)
+        if (video.isNotEmpty()) {
+            data.addProperty("url", video)
+            data.addProperty("video", video)
         }
         val out = JsonObject()
         out.addProperty("code", 200)
         out.addProperty("msg", "success")
         out.add("data", data)
         return out.toString()
+    }
+
+    private fun bugpkProxy(url: String): String {
+        val target = queryParam(url, "url")
+        val lower = target.lowercase()
+        // 微信公众号文章：花简空间走原生抓取文章页（见 LocalParser.parseWechat）
+        if (lower.contains("mp.weixin.qq.com")) {
+            val w = try { LocalParser.parse("wechat", target) } catch (e: Exception) { null }
+            if (w != null) return toBugpkJson(w.title, w.author, w.cover, w.images, w.video)
+        }
+        // 图集解析 / 短视频解析：与花简空间 tools.js 的 parseAlbum / parseVideo 同款接口
+        val f = try { FlomeParser.parse(target) } catch (e: Exception) { null }
+        if (f != null) return toBugpkJson(f.title, "", f.cover, f.images, f.video)
+        // 兜底：本地抓 HTML 解析
+        val kind = when {
+            lower.contains("douyin") || lower.contains("iesdouyin") -> "douyin"
+            lower.contains("xiaohongshu") || lower.contains("xhslink") -> "xhs"
+            else -> "auto"
+        }
+        val p = try { LocalParser.parse(kind, target) } catch (e: Exception) { null }
+            ?: return "{\"code\":500,\"msg\":\"解析失败，请检查链接\",\"data\":[]}"
+        return toBugpkJson(p.title, p.author, p.cover, p.images, p.video)
     }
 
     private fun ok360(body: String): String? {
@@ -273,16 +288,18 @@ object NativeApi {
         return Parsed(title, images, video)
     }
 
-    private fun parseDy(url: String): Parsed? =
-        parseApi("https://api.bugpk.com/api/douyin?url=" + enc(url))?.let { fill(it) }
-
-    private fun parseXhs(url: String): Parsed? {
-        var api = "https://api.bugpk.com/api/xhsjx?url=" + enc(url)
-        Regex("[?&]xsec_token=([^&]+)").find(url)?.let {
-            api += "&xsec_token=" + enc(it.groupValues[1])
-        }
-        return parseApi(api)?.let { fill(it) }
+    /** 解析：优先花简空间同款接口（47.99.158.118），失败回退本地抓 HTML */
+    private fun parseOne(raw: String, kind: String): Parsed? {
+        val f = try { FlomeParser.parse(raw) } catch (e: Exception) { null }
+        if (f != null) return Parsed(f.title, f.images, f.video)
+        return try {
+            LocalParser.parse(kind, raw)?.let { Parsed(it.title, it.images, it.video) }
+        } catch (e: Exception) { null }
     }
+
+    private fun parseDy(url: String): Parsed? = parseOne(url, "douyin")
+
+    private fun parseXhs(url: String): Parsed? = parseOne(url, "xhs")
 
     /**
      * 整套本地流程：解析抖音/小红书 → 全部图片 360 转存 → 返回“标题\n链接…”填充文本。
