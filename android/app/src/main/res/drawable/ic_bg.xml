@@ -7,9 +7,19 @@
         <aapt:attr name="android:fillColor">
             <gradient android:type="linear"
                 android:startX="0" android:startY="0" android:endX="108" android:endY="108">
-                <item android:offset="0" android:color="#F6F1E8"/>
+                <item android:offset="0.0" android:color="#F6F1E8"/>
+                <item android:offset="0.083" android:color="#F5F1E8"/>
+                <item android:offset="0.167" android:color="#EDEBE3"/>
+                <item android:offset="0.25" android:color="#D4DBD6"/>
+                <item android:offset="0.333" android:color="#A8BEBF"/>
+                <item android:offset="0.417" android:color="#799FA7"/>
                 <item android:offset="0.5" android:color="#62909B"/>
-                <item android:offset="1" android:color="#C78444"/>
+                <item android:offset="0.583" android:color="#728E8E"/>
+                <item android:offset="0.667" android:color="#928A72"/>
+                <item android:offset="0.75" android:color="#B08758"/>
+                <item android:offset="0.833" android:color="#C18549"/>
+                <item android:offset="0.917" android:color="#C78444"/>
+                <item android:offset="1.0" android:color="#C78444"/>
             </gradient>
         </aapt:attr>
     </path>

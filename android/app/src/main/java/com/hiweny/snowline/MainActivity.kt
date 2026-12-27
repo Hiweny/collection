@@ -141,6 +141,8 @@ class MainActivity : ComponentActivity(), ExportSaver {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 injectBridge()
+                // 页面加载完成后再压一次沉浸式（部分机型首屏加载后会重新显示系统栏）
+                web.postDelayed({ applyImmersive() }, 120)
             }
         }
 
@@ -187,16 +189,25 @@ class MainActivity : ComponentActivity(), ExportSaver {
         } catch (e: Exception) { /* ignore */ }
     }
 
-    /** 全屏沉浸：隐藏状态栏与导航栏，滑动临时唤出 */
+    /** 全屏沉浸：隐藏状态栏与导航栏，滑动临时唤出（内容铺满整屏，含挖孔区） */
     private fun applyImmersive() {
-        val controller = WindowInsetsControllerCompat(window, web)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            try {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = lp
+            } catch (e: Exception) { /* ignore */ }
+        }
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         @Suppress("DEPRECATION")
-        web.systemUiVisibility = (
+        window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN

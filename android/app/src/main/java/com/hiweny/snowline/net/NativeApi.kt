@@ -92,21 +92,14 @@ object NativeApi {
         val lower = target.lowercase()
         // 微信公众号文章：花简空间走原生抓取文章页（见 LocalParser.parseWechat）
         if (lower.contains("mp.weixin.qq.com")) {
-            val w = try { LocalParser.parse("wechat", target) } catch (e: Exception) { null }
+            val w = try { LocalParser.parseWechat(target) } catch (e: Exception) { null }
             if (w != null) return toBugpkJson(w.title, w.author, w.cover, w.images, w.video)
+            return "{\"code\":500,\"msg\":\"公众号文章解析失败（可能需要验证或链接失效）\",\"data\":[]}"
         }
-        // 图集解析 / 短视频解析：与花简空间 tools.js 的 parseAlbum / parseVideo 同款接口
+        // 图集解析 / 短视频解析：与花简空间 tools.js 的 parseAlbum / parseVideo 完全同款接口
         val f = try { FlomeParser.parse(target) } catch (e: Exception) { null }
         if (f != null) return toBugpkJson(f.title, "", f.cover, f.images, f.video)
-        // 兜底：本地抓 HTML 解析
-        val kind = when {
-            lower.contains("douyin") || lower.contains("iesdouyin") -> "douyin"
-            lower.contains("xiaohongshu") || lower.contains("xhslink") -> "xhs"
-            else -> "auto"
-        }
-        val p = try { LocalParser.parse(kind, target) } catch (e: Exception) { null }
-            ?: return "{\"code\":500,\"msg\":\"解析失败，请检查链接\",\"data\":[]}"
-        return toBugpkJson(p.title, p.author, p.cover, p.images, p.video)
+        return "{\"code\":500,\"msg\":\"解析失败，请检查链接或稍后重试\",\"data\":[]}"
     }
 
     private fun ok360(body: String): String? {
@@ -288,13 +281,11 @@ object NativeApi {
         return Parsed(title, images, video)
     }
 
-    /** 解析：优先花简空间同款接口（47.99.158.118），失败回退本地抓 HTML */
+    /** 解析：与花简空间同款（图集/短视频都走 47.99.158.118 的 video-crack 接口） */
     private fun parseOne(raw: String, kind: String): Parsed? {
         val f = try { FlomeParser.parse(raw) } catch (e: Exception) { null }
         if (f != null) return Parsed(f.title, f.images, f.video)
-        return try {
-            LocalParser.parse(kind, raw)?.let { Parsed(it.title, it.images, it.video) }
-        } catch (e: Exception) { null }
+        return null
     }
 
     private fun parseDy(url: String): Parsed? = parseOne(url, "douyin")

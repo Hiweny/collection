@@ -11,15 +11,23 @@ android {
         applicationId = "com.hiweny.snowline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "2.1.1"
+        versionCode = 12
+        versionName = "2.1.2"
         vectorDrawables { useSupportLibrary = true }
     }
-    // 发布版直接使用 debug 签名，保证任何人下载后都能直接安装
+    // 固定发布签名（keystore 随仓库提交）：每次 CI 构建签名一致，可直接覆盖更新
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("keystore/snowline-release.jks")
+            storePassword = "snowline123"
+            keyAlias = "snowline"
+            keyPassword = "snowline123"
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
         debug {
             signingConfig = signingConfigs.getByName("debug")
