@@ -11,8 +11,8 @@ android {
         applicationId = "com.hiweny.snowline"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.1.4"
+        versionCode = 15
+        versionName = "2.1.5"
         vectorDrawables { useSupportLibrary = true }
     }
     // 固定发布签名（keystore 随仓库提交）：每次 CI 构建签名一致，可直接覆盖更新
